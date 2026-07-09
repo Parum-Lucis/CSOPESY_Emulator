@@ -44,8 +44,11 @@ public:
     // --- NEW ADDITION FOR TESTING ---
     static std::string stateToString(ProcessState state);
 
+    bool hasMemoryAllocated() const { return memoryAllocated; }
+    void setMemoryAllocated(bool allocated) { memoryAllocated = allocated; }
+
 private:
-    static [[nodiscard]] std::string generateTimestamp();
+    [[nodiscard]] static std::string generateTimestamp();
 
     size_t pid;
     std::string name;
@@ -60,4 +63,6 @@ private:
     std::vector<std::shared_ptr<ACommand>> commandList{};
 
     int sleepTicks{};
+
+    bool memoryAllocated = false;
 };

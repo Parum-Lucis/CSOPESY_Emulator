@@ -1,6 +1,7 @@
 #include "CPUWorker.h"
 #include "ProcessScheduler.h"
 #include "ConfigManager.h"
+#include "MemoryManager.h"
 #include <iostream>
 
 CPU::CPU(int id) : coreID(id), currentProcess(nullptr), isRunning(false) {}
@@ -22,28 +23,49 @@ void CPU::stop() {
 }
 
 void CPU::runWorkerLoop() {
-    std::string schedulerAlgo = ConfigManager::getInstance()->getScheduler(); // e.g., "fcfs" or "rr"
+    std::string schedulerAlgo = ConfigManager::getInstance()->getScheduler();
     uint32_t timeQuantum = ConfigManager::getInstance()->getQuantumCycles();
 
     while (isRunning) {
         currentProcess = ProcessScheduler::getInstance()->fetchNextProcess();
 
         if (currentProcess != nullptr) {
-            // 1. Transition state to RUNNING before execution
-            currentProcess->setState(ProcessState::RUNNING);
 
+            // --- memory admission check ---
+            if (!currentProcess->hasMemoryAllocated()) {
+                bool allocated = MemoryManager::getInstance()->allocateMemory(currentProcess);
+
+                if (!allocated) {
+                    // Memory full: no backing store, process goes to the
+                    // TAIL of the ready queue and is NOT run this cycle.
+                    // State stays READY — it was never touched, so no
+                    // reset of currentLine/logs is needed.
+                    ProcessScheduler::getInstance()->requeueProcess(currentProcess);
+                    currentProcess = nullptr;
+                    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                    continue;
+                }
+
+                currentProcess->setMemoryAllocated(true);
+            }
+
+            currentProcess->setState(ProcessState::RUNNING);
             currentProcess->setCoreAssigned(this->coreID);
 
             if (schedulerAlgo == "fcfs") {
                 while (currentProcess->getState() != ProcessState::FINISHED) {
                     currentProcess->executeNextInstruction();
 
-                    // NEW: Check if the command put the process to sleep
                     if (currentProcess->getState() == ProcessState::WAITING) {
                         ProcessScheduler::getInstance()->moveToWaitQueue(currentProcess);
                         break;
                     }
                     applyDelay();
+                }
+
+                // --- NEW: release memory only on FINISH ---
+                if (currentProcess->getState() == ProcessState::FINISHED) {
+                    MemoryManager::getInstance()->deallocateMemory(currentProcess);
                 }
                 currentProcess = nullptr;
             }
@@ -56,31 +78,38 @@ void CPU::runWorkerLoop() {
                     }
                     currentProcess->executeNextInstruction();
 
-                    // NEW: Check if the command put the process to sleep
                     if (currentProcess->getState() == ProcessState::WAITING) {
                         ProcessScheduler::getInstance()->moveToWaitQueue(currentProcess);
                         wentToSleep = true;
-                        break; // Yield CPU early
+                        break;
                     }
                     applyDelay();
                 }
 
-                if (!wentToSleep) { // Only requeue if it didn't go to sleep
+                if (!wentToSleep) {
                     if (currentProcess->getState() == ProcessState::FINISHED) {
+                        // --- NEW: release memory only on FINISH ---
+                        MemoryManager::getInstance()->deallocateMemory(currentProcess);
                         currentProcess = nullptr;
                     }
                     else {
+                        // Quantum expired but process isn't done —
+                        // requeue WITHOUT releasing memory (spec 3:
+                        // it stays in memory until it finishes).
                         currentProcess->setState(ProcessState::READY);
                         ProcessScheduler::getInstance()->requeueProcess(currentProcess);
                         currentProcess = nullptr;
                     }
                 }
                 else {
+                    // Went to sleep (WAITING) — also keeps its memory,
+                    // it hasn't finished.
                     currentProcess = nullptr;
                 }
             }
 
-        } else {
+        }
+        else {
             std::this_thread::sleep_for(std::chrono::milliseconds(1));
         }
     }
