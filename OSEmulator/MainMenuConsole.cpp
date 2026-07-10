@@ -66,7 +66,10 @@ void MainMenuConsole::processInput() {
                         ss << "batch-process-freq: " << ConfigManager::getInstance()->getBatchProcessFreq() << "\n";
                         ss << "min-ins: " << ConfigManager::getInstance()->getMinIns() << "\n";
                         ss << "max-ins: " << ConfigManager::getInstance()->getMaxIns() << "\n";
-                        ss << "delay-per-exec: " << ConfigManager::getInstance()->getDelayPerExec();
+                        ss << "delay-per-exec: " << ConfigManager::getInstance()->getDelayPerExec() << "\n";
+                        ss << "max-overall-mem: " << ConfigManager::getInstance()->getMaxOverallMem() << "\n";
+                        ss << "mem-per-frame: " << ConfigManager::getInstance()->getMemPerFrame() << "\n";
+                        ss << "mem-per-proc: " << ConfigManager::getInstance()->getMemPerProc() << "\n";
 
                         responseStr = ss.str();
                     }

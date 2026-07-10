@@ -147,6 +147,7 @@
     <ClCompile Include="DeclareCommand.cpp" />
     <ClCompile Include="main.cpp" />
     <ClCompile Include="MainMenuConsole.cpp" />
+    <ClCompile Include="MemoryManager.cpp" />
     <ClCompile Include="PrintCommand.cpp" />
     <ClCompile Include="Process.cpp" />
     <ClCompile Include="ProcessConsole.cpp" />
@@ -163,12 +164,23 @@
     <ClInclude Include="CPUWorker.h" />
     <ClInclude Include="DeclareCommand.h" />
     <ClInclude Include="MainMenuConsole.h" />
+    <ClInclude Include="MemoryManager.h" />
     <ClInclude Include="PrintCommand.h" />
     <ClInclude Include="Process.h" />
     <ClInclude Include="ProcessConsole.h" />
     <ClInclude Include="ProcessScheduler.h" />
     <ClInclude Include="SleepCommand.h" />
     <ClInclude Include="SubtractCommand.h" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="OSEmulator.slnx" />
+    <None Include="UpgradeLog.htm">
+      <DeploymentContent>true</DeploymentContent>
+    </None>
+  </ItemGroup>
+  <ItemGroup>
+    <Text Include="config.txt" />
+    <Text Include="csopesy-log.txt" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <ImportGroup Label="ExtensionTargets">

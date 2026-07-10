@@ -2,10 +2,14 @@
 <Project>
   <ProjectOutputs>
     <ProjectOutput>
-      <FullPath>C:\Users\Luis Andrew\source\repos\CSOPESY_Emulator\OSEmulator\x64\Debug\OSEmulator.exe</FullPath>
+      <FullPath>D:\User\richa\Documents\GitHub\CSOPESY_Emulator\OSEmulator\x64\Debug\OSEmulator.exe</FullPath>
     </ProjectOutput>
   </ProjectOutputs>
-  <ContentFiles />
+  <ContentFiles>
+    <ContentFile>
+      <FullPath>D:\User\richa\Documents\GitHub\CSOPESY_Emulator\OSEmulator\UpgradeLog.htm</FullPath>
+    </ContentFile>
+  </ContentFiles>
   <SatelliteDlls />
   <NonRecipeFileRefs />
 </Project>

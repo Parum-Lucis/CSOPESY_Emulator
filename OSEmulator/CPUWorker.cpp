@@ -26,6 +26,9 @@ void CPU::runWorkerLoop() {
     std::string schedulerAlgo = ConfigManager::getInstance()->getScheduler();
     uint32_t timeQuantum = ConfigManager::getInstance()->getQuantumCycles();
 
+    // Local cycle tracker for this specific CPU core
+    int cycleCount = 0;
+
     while (isRunning) {
         currentProcess = ProcessScheduler::getInstance()->fetchNextProcess();
 
@@ -38,8 +41,6 @@ void CPU::runWorkerLoop() {
                 if (!allocated) {
                     // Memory full: no backing store, process goes to the
                     // TAIL of the ready queue and is NOT run this cycle.
-                    // State stays READY — it was never touched, so no
-                    // reset of currentLine/logs is needed.
                     ProcessScheduler::getInstance()->requeueProcess(currentProcess);
                     currentProcess = nullptr;
                     std::this_thread::sleep_for(std::chrono::milliseconds(1));
@@ -55,6 +56,10 @@ void CPU::runWorkerLoop() {
             if (schedulerAlgo == "fcfs") {
                 while (currentProcess->getState() != ProcessState::FINISHED) {
                     currentProcess->executeNextInstruction();
+                    cycleCount++;
+
+                    // --- NEW: Trigger memory dump for this execution cycle ---
+                    MemoryManager::getInstance()->generateDump(cycleCount);
 
                     if (currentProcess->getState() == ProcessState::WAITING) {
                         ProcessScheduler::getInstance()->moveToWaitQueue(currentProcess);
@@ -63,7 +68,7 @@ void CPU::runWorkerLoop() {
                     applyDelay();
                 }
 
-                // --- NEW: release memory only on FINISH ---
+                // release memory only on FINISH
                 if (currentProcess->getState() == ProcessState::FINISHED) {
                     MemoryManager::getInstance()->deallocateMemory(currentProcess);
                 }
@@ -77,6 +82,10 @@ void CPU::runWorkerLoop() {
                         break;
                     }
                     currentProcess->executeNextInstruction();
+                    cycleCount++;
+
+                    // --- NEW: Trigger memory dump for this execution cycle ---
+                    MemoryManager::getInstance()->generateDump(cycleCount);
 
                     if (currentProcess->getState() == ProcessState::WAITING) {
                         ProcessScheduler::getInstance()->moveToWaitQueue(currentProcess);
@@ -88,7 +97,7 @@ void CPU::runWorkerLoop() {
 
                 if (!wentToSleep) {
                     if (currentProcess->getState() == ProcessState::FINISHED) {
-                        // --- NEW: release memory only on FINISH ---
+                        // release memory only on FINISH
                         MemoryManager::getInstance()->deallocateMemory(currentProcess);
                         currentProcess = nullptr;
                     }

@@ -1,0 +1,12 @@
+Timestamp: 2026-07-10 14:44:46
+Number of processes in memory: 2
+Total external fragmentation in KB: 8192
+----end---- = 16384
+
+16384
+
+8192
+P2
+4096
+P1
+----start---- = 0
