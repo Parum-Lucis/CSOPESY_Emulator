@@ -11,10 +11,19 @@ MemoryManager* MemoryManager::instance = nullptr;
 
 MemoryManager::MemoryManager() {
     auto* config = ConfigManager::getInstance();
-    maxOverallMem = config->getMaxOverallMem();
-    memPerProc = config->getMemPerProc();
+    
 
-    blocks.push_back({ 0, maxOverallMem, nullptr });
+    maximumSize = config->getMaxOverallMem();
+    currentAllocatedSize = 0;
+    memoryAllocatorType = PAGING;
+
+    // Initialize Paging specific variables
+    pageSize = config->getMemPerProc(); // Assuming memPerProc acts as page size
+    if (pageSize == 0) pageSize = 4096; // Fallback default
+
+    numFrames = maximumSize / pageSize;
+    freeFrames.resize(numFrames, true); // All frames start as free
+    nextVirtualAddress = 0x1000; // Arbitrary starting point for dummy addresses
 }
 
 MemoryManager* MemoryManager::getInstance() {
@@ -24,111 +33,98 @@ MemoryManager* MemoryManager::getInstance() {
     return instance;
 }
 
-bool MemoryManager::allocateMemory(std::shared_ptr<Process> process) {
+void* MemoryManager::allocate(size_t size) {
     std::lock_guard<std::mutex> lock(memMutex);
 
-    size_t required = memPerProc;
+    size_t numPagesRequired = (size + pageSize - 1) / pageSize; // Ceiling division
 
-    for (auto it = blocks.begin(); it != blocks.end(); ++it) {
-        if (it->process == nullptr && it->size >= required) {
-            if (it->size == required) {
-                it->process = process;
-            }
-            else {
-                MemoryBlock allocated{ it->start, required, process };
-                it->start += required;
-                it->size -= required;
-                blocks.insert(it, allocated);
-            }
-            return true;
+    if (currentAllocatedSize + (numPagesRequired * pageSize) > maximumSize) {
+        return nullptr;
+    }
+
+    std::vector<size_t> allocatedFrames;
+
+    for (size_t i = 0; i < numFrames && allocatedFrames.size() < numPagesRequired; ++i) {
+        if (freeFrames[i]) {
+            freeFrames[i] = false; // Mark as allocated
+            allocatedFrames.push_back(i);
         }
     }
 
-    return false;
-}
-
-void MemoryManager::deallocateMemory(std::shared_ptr<Process> process) {
-    std::lock_guard<std::mutex> lock(memMutex);
-
-    for (auto& block : blocks) {
-        if (block.process == process) {
-            block.process = nullptr;
-            break;
-        }
+    if (allocatedFrames.size() < numPagesRequired) {
+        // Edge case fallback (shouldn't happen due to size check, but safe)
+        for (size_t frame : allocatedFrames) freeFrames[frame] = true;
+        return nullptr;
     }
 
-    // mergeAdjacentFreeBlocks(); // commented out since it's not really first-fit anymore, but adds an anti-fragmentation approach
+    currentAllocatedSize += (numPagesRequired * pageSize);
+
+    // Generate a simulated virtual pointer and map it to physical frames
+    void* ptr = reinterpret_cast<void*>(nextVirtualAddress);
+    nextVirtualAddress += 0x1000; // Increment for next unique ID
+
+    pageTable[ptr] = allocatedFrames;
+
+    return ptr;
 }
 
-void MemoryManager::generateDump(int quantumCycle) {
-    // Thread-safe lock to protect against multiple CPU cores writing simultaneously
+void MemoryManager::deallocate(void* ptr) {
     std::lock_guard<std::mutex> lock(memMutex);
 
-    // 1. Generate standard compliant Timestamp
-    auto now = std::chrono::system_clock::now();
-    auto t = std::chrono::system_clock::to_time_t(now);
-    std::tm tm{};
-#if defined(_MSC_VER) || defined(__MINGW32__)
-    localtime_s(&tm, &t);
-#else
-    localtime_r(&t, &tm);
-#endif
-    std::ostringstream ts;
-    ts << std::put_time(&tm, "%Y-%m-%d %H:%M:%S");
+    auto it = pageTable.find(ptr);
+    if (it != pageTable.end()) {
+        const auto& frames = it->second;
 
-    int numProcesses = 0;
-    size_t totalExtFrag = 0;
+        // Free the physical frames
+        for (size_t frameIndex : frames) {
+            freeFrames[frameIndex] = true;
+        }
+
+        currentAllocatedSize -= (frames.size() * pageSize);
+        pageTable.erase(it);
+    }
+}
+
+String MemoryManager::visualizeMemory() {
+    std::lock_guard<std::mutex> lock(memMutex);
     std::ostringstream asciiMap;
-
     asciiMap << "|";
-    for (const auto& block : blocks) {
-        if (block.process != nullptr) {
-            numProcesses++;
-            asciiMap << " P (Allocated: " << block.size << " KB) |";
+
+    for (size_t i = 0; i < numFrames; ++i) {
+        if (freeFrames[i]) {
+            asciiMap << " Free Frame (" << pageSize << " KB) |";
         }
         else {
-            totalExtFrag += block.size;
-            asciiMap << " Free (" << block.size << " KB) |";
+            asciiMap << " Used Frame (" << pageSize << " KB) |";
         }
     }
-
+    return asciiMap.str();
+}
+void MemoryManager::generateDump(int quantumCycle) {
     std::string filename = "quantum_cycle_" + std::to_string(quantumCycle) + ".txt";
     std::ofstream outFile(filename);
+
     if (outFile.is_open()) {
-        outFile << "Timestamp: " << ts.str() << "\n";
-        outFile << "Number of processes in memory: " << numProcesses << "\n";
-        outFile << "Total external fragmentation in KB: " << totalExtFrag << "\n";
-        outFile << "----end---- = " << maxOverallMem << "\n\n";
+        auto now = std::chrono::system_clock::now();
+        auto t = std::chrono::system_clock::to_time_t(now);
+        std::tm tm{};
+#if defined(_MSC_VER) || defined(__MINGW32__)
+        localtime_s(&tm, &t);
+#else
+        localtime_r(&t, &tm);
+#endif
+        outFile << "Timestamp: " << std::put_time(&tm, "%Y-%m-%d %H:%M:%S") << "\n";
+        outFile << "Total frames: " << numFrames << "\n";
+        outFile << "Used Memory: " << currentAllocatedSize << " / " << maximumSize << "\n";
+        outFile << "External fragmentation: 0 KB (Eliminated via Paging)\n";
+        outFile << "----end---- = " << maximumSize << "\n\n";
 
-        if (!blocks.empty()) {
-            // Print the boundary limit line of the highest memory block
-            outFile << (blocks.back().start + blocks.back().size) << "\n";
+        // Dump visual representation
+        outFile << visualizeMemory() << "\n";
 
-            // Iterate backwards through the memory blocks vector (top down)
-            for (auto it = blocks.rbegin(); it != blocks.rend(); ++it) {
-                if (it->process != nullptr) {
-                    // NOTE: If your Process class uses a different method name 
-                    // like getName(), swap out "P" + std::to_string(it->process->getPID()) here.
-                    outFile << "P" << it->process->getPID() << "\n";
-                }
-                else {
-                    // Empty blocks print a clean blank line space
-                    outFile << "\n";
-                }
-
-                // Print the base boundary line of the current block
-                if (it->start == 0) {
-                    outFile << "----start---- = 0\n";
-                }
-                else {
-                    outFile << it->start << "\n";
-                }
-            }
-        }
         outFile.close();
     }
 }
-
 /**
 void MemoryManager::mergeAdjacentFreeBlocks() {
 
