@@ -46,22 +46,16 @@ void* MemoryManager::allocate(size_t size) {
 
     for (size_t i = 0; i < numFrames && allocatedFrames.size() < numPagesRequired; ++i) {
         if (freeFrames[i]) {
-            freeFrames[i] = false; // Mark as allocated
+            freeFrames[i] = false; 
             allocatedFrames.push_back(i);
         }
     }
 
-    if (allocatedFrames.size() < numPagesRequired) {
-        // Edge case fallback (shouldn't happen due to size check, but safe)
-        for (size_t frame : allocatedFrames) freeFrames[frame] = true;
-        return nullptr;
-    }
-
     currentAllocatedSize += (numPagesRequired * pageSize);
 
-    // Generate a simulated virtual pointer and map it to physical frames
+    // Map virtual pointer to frames 
     void* ptr = reinterpret_cast<void*>(nextVirtualAddress);
-    nextVirtualAddress += 0x1000; // Increment for next unique ID
+    nextVirtualAddress += 0x1000; // Increment for next 
 
     pageTable[ptr] = allocatedFrames;
 
@@ -75,7 +69,6 @@ void MemoryManager::deallocate(void* ptr) {
     if (it != pageTable.end()) {
         const auto& frames = it->second;
 
-        // Free the physical frames
         for (size_t frameIndex : frames) {
             freeFrames[frameIndex] = true;
         }
@@ -100,6 +93,7 @@ String MemoryManager::visualizeMemory() {
     }
     return asciiMap.str();
 }
+
 void MemoryManager::generateDump(int quantumCycle) {
     std::string filename = "quantum_cycle_" + std::to_string(quantumCycle) + ".txt";
     std::ofstream outFile(filename);
