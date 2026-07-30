@@ -292,6 +292,88 @@ void MainMenuConsole::processInput() {
                             responseStr = "Error: Process '" + processName + "' not found.";
                         }
                     }
+                    else if (currentInput == "process-smi") {
+                        auto scheduler = ProcessScheduler::getInstance();
+                        auto allProcesses = scheduler->getAllProcesses();
+                        size_t memPerProc = ConfigManager::getInstance()->getMemPerProc();
+                        size_t maxMem = ConfigManager::getInstance()->getMaxOverallMem();
+
+                        size_t coresTotal = ConfigManager::getInstance()->getNumCPU();
+                        size_t coresUsed = scheduler->getCoresUsed();
+                        double cpuUtil = coresTotal > 0 ? (static_cast<double>(coresUsed) / coresTotal) * 100.0 : 0.0;
+
+                        size_t memUsed = 0;
+                        std::stringstream ssProcs;
+                        int activeCount = 0;
+
+                        for (const auto& p : allProcesses) {
+                            if (p->getState() != ProcessState::FINISHED) {
+                                memUsed += memPerProc;
+                                ssProcs << std::left << "| " << std::setw(15) << p->getName()
+                                    << " | " << std::setw(30) << "Memory Occupied: " + std::to_string(memPerProc) + " KB |\n";
+                                activeCount++;
+                            }
+                        }
+
+                        if (activeCount == 0) ssProcs << "| No active processes consuming memory.                          |\n";
+
+                        std::stringstream ss;
+                        ss << "CPU-Util: " << std::fixed << std::setprecision(0) << cpuUtil << "%\n";
+                        ss << "Memory Usage: " << memUsed << " KB / " << maxMem << " KB\n";
+                        ss << "----------------------------------------------------------------\n";
+                        ss << "| Running Processes and Memory Occupied:                       |\n";
+                        ss << "----------------------------------------------------------------\n";
+                        ss << ssProcs.str();
+                        ss << "----------------------------------------------------------------\n";
+
+                        responseStr = ss.str();
+
+                        }
+                    else if (currentInput == "vmstat") {
+                        auto scheduler = ProcessScheduler::getInstance();
+                        auto allProcesses = scheduler->getAllProcesses();
+                        size_t maxMem = ConfigManager::getInstance()->getMaxOverallMem();
+                        size_t memPerProc = ConfigManager::getInstance()->getMemPerProc();
+                        size_t memPerFrame = ConfigManager::getInstance()->getMemPerFrame();
+
+                        size_t totalPages = memPerFrame > 0 ? maxMem / memPerFrame : 0;
+
+                        size_t activeCount = 0;
+                        size_t inactiveCount = 0;
+                        size_t memUsed = 0;
+
+                        for (const auto& p : allProcesses) {
+                            if (p->getState() != ProcessState::FINISHED) {
+                                activeCount++;
+                                memUsed += memPerProc;
+                            }
+                            else {
+                                inactiveCount++;
+                            }
+                        }
+
+                        size_t usedPages = memPerFrame > 0 ? memUsed / memPerFrame : 0;
+                        size_t availablePages = totalPages > usedPages ? totalPages - usedPages : 0;
+                        size_t freeMem = maxMem > memUsed ? maxMem - memUsed : 0;
+                        size_t idleTicks = ConfigManager::getInstance()->getNumCPU() - scheduler->getCoresUsed();
+
+                        std::stringstream ss;
+                        ss << "VMSTAT Report\n";
+                        ss << "----------------------------------------------\n";
+                        ss << "Total Memory: " << maxMem << " KB\n";
+                        ss << "Used Memory: " << memUsed << " KB\n";
+                        ss << "Free Memory: " << freeMem << " KB\n";
+                        ss << "Idle CPU Ticks: " << idleTicks << "\n";
+                        ss << "Active Paging: 0\n";
+                        ss << "Active Processes: " << activeCount << "\n";
+                        ss << "Inactive Processes: " << inactiveCount << "\n";
+                        ss << "Total Pages: " << totalPages << "\n";
+                        ss << "Used Pages: " << usedPages << "\n";
+                        ss << "Free Pages: " << availablePages << "\n";
+                        ss << "----------------------------------------------\n";
+
+                        responseStr = ss.str();
+                        }
                 }
 
                 std::cout << "\n" << responseStr << "\n";
