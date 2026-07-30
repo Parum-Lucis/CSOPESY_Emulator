@@ -19,11 +19,14 @@ namespace {
         return v != 0 && (v & (v - 1)) == 0;
     }
 
-    uint32_t clampToPowerOfTwo(uint32_t val, uint32_t lo, uint32_t hi) {
+    // Ensures memory parameters adhere to power-of-2 within bounds [2^6, 2^16] = [64, 65536]
+    uint32_t clampToPowerOfTwo(uint32_t val, uint32_t lo = 64, uint32_t hi = 65536) {
         val = std::clamp(val, lo, hi);
         if (!isPowerOfTwo(val)) {
-            uint32_t p = 1;
-            while (p < val) p <<= 1;
+            uint32_t p = lo;
+            while (p < val && p < hi) {
+                p <<= 1;
+            }
             val = p;
         }
         return val;
@@ -34,7 +37,7 @@ void ConfigManager::initialize() {
     std::ifstream configFile("config.txt");
 
     if (!configFile.is_open()) {
-        std::cerr << "Warning: config.txt not found. Generating a default configuration...\n";
+        std::cerr << "Warning: config.txt not found. Generating default MO2 configuration...\n";
 
         std::ofstream newConfigFile("config.txt");
         if (newConfigFile.is_open()) {
@@ -44,13 +47,15 @@ void ConfigManager::initialize() {
             newConfigFile << "batch-process-freq " << batchProcessFreq << "\n";
             newConfigFile << "min-ins " << minIns << "\n";
             newConfigFile << "max-ins " << maxIns << "\n";
-            newConfigFile << "delay-per-exec " << delayPerExec << "\n";
+            newConfigFile << "delays-per-exec " << delayPerExec << "\n";
             newConfigFile << "max-overall-mem " << maxOverallMem << "\n";
             newConfigFile << "mem-per-frame " << memPerFrame << "\n";
-            newConfigFile << "mem-per-proc " << memPerProc << "\n";
+            newConfigFile << "min-mem-per-proc " << minMemPerProc << "\n";
+            newConfigFile << "max-mem-per-proc " << maxMemPerProc << "\n";
             newConfigFile.close();
             std::cout << "Default config.txt successfully initialized\n";
-        } else {
+        }
+        else {
             std::cerr << "Error: Could not generate config.txt. Check directory permissions.\n";
         }
 
@@ -72,7 +77,8 @@ void ConfigManager::initialize() {
                 value.erase(std::remove(value.begin(), value.end(), '\"'), value.end());
                 if (value == "fcfs" || value == "rr") {
                     scheduler = value;
-                } else {
+                }
+                else {
                     scheduler = "rr";
                 }
             }
@@ -92,27 +98,38 @@ void ConfigManager::initialize() {
                 uint32_t val; iss >> val;
                 maxIns = std::max(1u, val);
             }
-            else if (key == "delay-per-exec") {
+            else if (key == "delays-per-exec" || key == "delay-per-exec") {
                 uint32_t val; iss >> val;
                 delayPerExec = val;
             }
             else if (key == "max-overall-mem") {
                 uint32_t val; iss >> val;
-                maxOverallMem = clampToPowerOfTwo(val, 2u, 1u << 30);
+                maxOverallMem = clampToPowerOfTwo(val, 64, 65536);
             }
             else if (key == "mem-per-frame") {
                 uint32_t val; iss >> val;
-                memPerFrame = clampToPowerOfTwo(val, 2u, 1u << 30);
+                memPerFrame = clampToPowerOfTwo(val, 64, 65536);
+            }
+            else if (key == "min-mem-per-proc") {
+                uint32_t val; iss >> val;
+                minMemPerProc = clampToPowerOfTwo(val, 64, 65536);
+            }
+            else if (key == "max-mem-per-proc") {
+                uint32_t val; iss >> val;
+                maxMemPerProc = clampToPowerOfTwo(val, 64, 65536);
             }
             else if (key == "mem-per-proc") {
+                // Fallback for legacy MO1 config keys
                 uint32_t val; iss >> val;
-                memPerProc = clampToPowerOfTwo(val, 2u, 1u << 30);
+                minMemPerProc = clampToPowerOfTwo(val, 64, 65536);
+                maxMemPerProc = minMemPerProc;
             }
         }
     }
     configFile.close();
 
+    // Enforce relationship invariants
     maxIns = std::max(maxIns, minIns);
     memPerFrame = std::min(memPerFrame, maxOverallMem);
-    memPerProc = std::min(memPerProc, maxOverallMem);
+    maxMemPerProc = std::clamp(maxMemPerProc, minMemPerProc, maxOverallMem);
 }

@@ -1,8 +1,9 @@
 #include "MainMenuConsole.h"
 #include "configManager.h" 
-#include "ProcessScheduler.h" // Added ProcessScheduler include
+#include "ProcessScheduler.h"
 #include "ConsoleManager.h"
 #include "ProcessConsole.h"
+#include "MemoryManager.h"
 #include <iostream>
 #include <chrono>
 #include <ctime>
@@ -13,18 +14,24 @@
 #include <conio.h>
 #include <algorithm>
 
+#undef min
+#undef max
+
 MainMenuConsole::MainMenuConsole() : running(true), initialized(false), currentInput("") {
     showCursor(false);
     system("cls");
-
-    std::cout << "=== QUATTRO OS Emulator Main Menu ===\n";
-    std::cout << "=====================================\n";
-    std::cout << "Type 'initialize' to setup the system.\n\n";
+    printHeader();
 }
 
 MainMenuConsole::~MainMenuConsole() {
     showCursor(true);
     std::cout << "\n\nExiting Main Menu Console...\n";
+}
+
+void MainMenuConsole::printHeader() const {
+    std::cout << "=== QUATTRO OS Emulator Main Menu ===\n";
+    std::cout << "=====================================\n";
+    std::cout << "Type 'initialize' to setup the system.\n\n";
 }
 
 bool MainMenuConsole::isRunning() const {
@@ -47,15 +54,19 @@ void MainMenuConsole::processInput() {
             else if (!currentInput.empty()) {
                 std::string responseStr = "Command not recognized.";
 
-                if (currentInput == "initialize") {
+                if (currentInput == "clear" || currentInput == "cls") {
+                    system("cls");
+                    printHeader();
+                    responseStr = "";
+                }
+                else if (currentInput == "initialize") {
                     if (!initialized) {
                         ConfigManager::getInstance()->initialize();
                         initialized = true;
 
-                        // NEW: Fire up CPUs and Wait Queue manager immediately
+                        // Fire up CPUs and Wait Queue manager
                         ProcessScheduler::getInstance()->initializeSystem();
 
-						//FOR TESTING: Display the loaded configuration
                         std::stringstream ss;
                         ss << "Command Recognized: initialize\n";
                         ss << "=> System initialized successfully.\n\n";
@@ -80,16 +91,13 @@ void MainMenuConsole::processInput() {
                 else if (!initialized) {
                     responseStr = "Error: System not initialized. Please run 'initialize' first.";
                 }
-                else { 
+                else {
                     if (currentInput == "scheduler-start") {
-                        // Guard: Check if it's already running
                         if (ProcessScheduler::getInstance()->isGeneratorRunning()) {
                             responseStr = "Command Recognized: scheduler-start\n=> Error: CPU Scheduler is already running.";
                         }
                         else {
                             ProcessScheduler::getInstance()->start();
-
-                            // Wait briefly so the background thread can generate the first process
                             std::this_thread::sleep_for(std::chrono::milliseconds(50));
 
                             std::stringstream ss;
@@ -112,7 +120,6 @@ void MainMenuConsole::processInput() {
                         }
                     }
                     else if (currentInput == "scheduler-stop") {
-                        // Guard: Check if it's already stopped
                         if (!ProcessScheduler::getInstance()->isGeneratorRunning()) {
                             responseStr = "Command Recognized: scheduler-stop\n=> Error: CPU Scheduler is not currently running.";
                         }
@@ -166,12 +173,10 @@ void MainMenuConsole::processInput() {
                         runningStream << "Running Processes:\n";
                         finishedStream << "Finished Processes:\n";
 
-                        // NOTE: Filtered to only display RUNNING and FINISHED processes per instructions
                         for (const auto& p : allProcesses) {
                             if (p->getState() == ProcessState::RUNNING) {
-                                // Formatting relies on Process::getCreationTime() returning "(MM/DD/YYYY HR:MN:SSAM/PM)"
                                 runningStream << std::left << std::setw(6) << p->getName() << "   "
-                                    << p->getCreationTime() << "   Core: " << std::right 
+                                    << p->getCreationTime() << "   Core: " << std::right
                                     << std::setw(2) << p->getCoreAssigned() << "   "
                                     << std::right << std::setw(5) << p->getCurrentLine() << " / "
                                     << std::right << std::setw(5) << p->getTotalLines() << "\n";
@@ -209,18 +214,59 @@ void MainMenuConsole::processInput() {
                     }
                     else if (currentInput.length() >= 10 && currentInput.substr(0, 10) == "screen -s ") {
                         std::string processName = currentInput.substr(10);
+                        size_t first = processName.find_first_not_of(" \n\r\t");
 
-                        // Trim trailing whitespace characters to prevent name mismatches
-                        processName.erase(processName.find_last_not_of(" \n\r\t") + 1);
-
-                        // Call the thread-safe scheduler method
-                        bool success = ProcessScheduler::getInstance()->createManualProcess(processName);
-
-                        if (!success) {
-                            responseStr = "Error: Process '" + processName + "' already exists.";
+                        if (first == std::string::npos) {
+                            responseStr = "Error: Process name cannot be empty.";
                         }
                         else {
-                            // Find the newly created process from the scheduler to attach to the console view
+                            size_t last = processName.find_last_not_of(" \n\r\t");
+                            processName = processName.substr(first, (last - first + 1));
+
+                            bool success = ProcessScheduler::getInstance()->createManualProcess(processName);
+
+                            if (!success) {
+                                responseStr = "Error: Process '" + processName + "' already exists.";
+                            }
+                            else {
+                                auto processList = ProcessScheduler::getInstance()->getAllProcesses();
+                                auto it = std::find_if(processList.begin(), processList.end(),
+                                    [&processName](const std::shared_ptr<Process>& procPtr) {
+                                        return procPtr && procPtr->getName() == processName;
+                                    });
+
+                                if (it != processList.end()) {
+                                    std::shared_ptr<Process> targetProcess = *it;
+                                    std::string screenName = "screen_" + processName;
+
+                                    ConsoleManager::getInstance()->registerConsole(screenName, [targetProcess]() {
+                                        return std::make_shared<ProcessConsole>(targetProcess);
+                                        });
+
+                                    this->currentInput = "";
+
+                                    system("cls");
+                                    ConsoleManager::getInstance()->switchConsole(screenName);
+                                    ConsoleManager::getInstance()->drawConsole();
+                                    return;
+                                }
+                                else {
+                                    responseStr = "Error: Process was created but could not be resolved in the tracking list.";
+                                }
+                            }
+                        }
+                    }
+                    else if (currentInput.length() >= 10 && currentInput.substr(0, 10) == "screen -r ") {
+                        std::string processName = currentInput.substr(10);
+                        size_t first = processName.find_first_not_of(" \n\r\t");
+
+                        if (first == std::string::npos) {
+                            responseStr = "Error: Process name cannot be empty.";
+                        }
+                        else {
+                            size_t last = processName.find_last_not_of(" \n\r\t");
+                            processName = processName.substr(first, (last - first + 1));
+
                             auto processList = ProcessScheduler::getInstance()->getAllProcesses();
                             auto it = std::find_if(processList.begin(), processList.end(),
                                 [&processName](const std::shared_ptr<Process>& procPtr) {
@@ -231,152 +277,109 @@ void MainMenuConsole::processInput() {
                                 std::shared_ptr<Process> targetProcess = *it;
                                 std::string screenName = "screen_" + processName;
 
-                                // Register the sub-console for this new process
-                                ConsoleManager::getInstance()->registerConsole(screenName, [targetProcess]() {
-                                    return std::make_shared<ProcessConsole>(targetProcess);
-                                    });
+                                if (targetProcess->getState() == ProcessState::FINISHED) {
+                                    responseStr = "Process " + processName + " has already finished.";
+                                }
+                                else {
+                                    ConsoleManager::getInstance()->registerConsole(screenName, [targetProcess]() {
+                                        return std::make_shared<ProcessConsole>(targetProcess);
+                                        });
 
-                                // Clear out the Main Menu state variables completely
-                                this->lastCommandOutput = "";
-                                this->currentInput = "";
+                                    this->currentInput = "";
 
-                                // Clear the terminal screen and instantly switch the view
-                                system("cls");
-                                ConsoleManager::getInstance()->switchConsole(screenName);
-                                ConsoleManager::getInstance()->drawConsole();
-
-                                return; // Exit out immediately to hand control over to the new sub-console
+                                    system("cls");
+                                    ConsoleManager::getInstance()->switchConsole(screenName);
+                                    ConsoleManager::getInstance()->drawConsole();
+                                    return;
+                                }
                             }
                             else {
-                                responseStr = "Error: Process was created but could not be resolved in the tracking list.";
+                                responseStr = "Error: Process '" + processName + "' not found.";
                             }
-                        }
-                    }
-                    else if (currentInput.length() >= 10 && currentInput.substr(0, 10) == "screen -r ") {
-                        std::string processName = currentInput.substr(10);
-
-                        // Fetch all processes and find the one that matches the requested name
-                        auto processList = ProcessScheduler::getInstance()->getAllProcesses();
-                        auto it = std::find_if(processList.begin(), processList.end(),
-                            [&processName](const std::shared_ptr<Process>& procPtr) {
-                                return procPtr && procPtr->getName() == processName;
-                            });
-
-                        if (it != processList.end()) {
-                            std::shared_ptr<Process> targetProcess = *it;
-                            std::string screenName = "screen_" + processName;
-
-                            if (targetProcess->getState() == ProcessState::FINISHED) {
-                                responseStr = "Process " + processName + " has already finished.";
-                            }
-                            else {
-
-                                // Register the sub-console (overwriting the old lambda is perfectly safe)
-                                ConsoleManager::getInstance()->registerConsole(screenName, [targetProcess]() {
-                                    return std::make_shared<ProcessConsole>(targetProcess);
-                                    });
-
-                                // Clear out the Main Menu state variables completely
-                                this->lastCommandOutput = "";
-                                this->currentInput = "";
-
-                                // Clear the screen and switch
-                                system("cls");
-                                ConsoleManager::getInstance()->switchConsole(screenName);
-                                ConsoleManager::getInstance()->drawConsole();
-
-                                return;
-                            }
-                        }
-                        else {
-                            responseStr = "Error: Process '" + processName + "' not found.";
                         }
                     }
                     else if (currentInput == "process-smi") {
                         auto scheduler = ProcessScheduler::getInstance();
-                        auto allProcesses = scheduler->getAllProcesses();
-                        size_t memPerProc = ConfigManager::getInstance()->getMemPerProc();
-                        size_t maxMem = ConfigManager::getInstance()->getMaxOverallMem();
+                        auto memMgr = MemoryManager::getInstance();
 
                         size_t coresTotal = ConfigManager::getInstance()->getNumCPU();
                         size_t coresUsed = scheduler->getCoresUsed();
                         double cpuUtil = coresTotal > 0 ? (static_cast<double>(coresUsed) / coresTotal) * 100.0 : 0.0;
 
-                        size_t memUsed = 0;
+                        size_t maxMem = memMgr->getTotalMemory();
+                        size_t usedMem = memMgr->getUsedMemory();
+                        double memUtil = maxMem > 0 ? (static_cast<double>(usedMem) / maxMem) * 100.0 : 0.0;
+
+                        auto allProcesses = scheduler->getAllProcesses();
                         std::stringstream ssProcs;
                         int activeCount = 0;
 
                         for (const auto& p : allProcesses) {
-                            if (p->getState() != ProcessState::FINISHED) {
-                                memUsed += memPerProc;
-                                ssProcs << std::left << "| " << std::setw(15) << p->getName()
-                                    << " | " << std::setw(30) << "Memory Occupied: " + std::to_string(memPerProc) + " KB |\n";
+                            if (p && p->getState() != ProcessState::FINISHED) {
+                                size_t physMem = memMgr->getProcessPhysicalMemorySize(p->getPID());
+                                size_t virtMem = memMgr->getProcessVirtualMemorySize(p->getPID());
+                                if (virtMem == 0) virtMem = ConfigManager::getInstance()->getMemPerProc();
+
+                                ssProcs << std::left << std::setw(20) << p->getName()
+                                    << physMem << "B / " << virtMem << "B\n";
                                 activeCount++;
                             }
                         }
 
-                        if (activeCount == 0) ssProcs << "| No active processes consuming memory.                          |\n";
-
                         std::stringstream ss;
+                        ss << "----------------------------------------------------------------\n";
+                        ss << "| PROCESS-SMI V01.00 Driver Version: 01.00                    |\n";
+                        ss << "----------------------------------------------------------------\n";
                         ss << "CPU-Util: " << std::fixed << std::setprecision(0) << cpuUtil << "%\n";
-                        ss << "Memory Usage: " << memUsed << " KB / " << maxMem << " KB\n";
+                        ss << "Memory Usage: " << usedMem << "B / " << maxMem << "B\n";
+                        ss << "Memory Util: " << std::fixed << std::setprecision(0) << memUtil << "%\n";
+                        ss << "================================================================\n";
+                        ss << "Running processes and memory usage (Physical RAM / Virtual Allocated):\n";
                         ss << "----------------------------------------------------------------\n";
-                        ss << "| Running Processes and Memory Occupied:                       |\n";
-                        ss << "----------------------------------------------------------------\n";
-                        ss << ssProcs.str();
+                        if (activeCount == 0) {
+                            ss << "No active processes consuming memory.\n";
+                        }
+                        else {
+                            ss << ssProcs.str();
+                        }
                         ss << "----------------------------------------------------------------\n";
 
                         responseStr = ss.str();
-
-                        }
+                    }
                     else if (currentInput == "vmstat") {
                         auto scheduler = ProcessScheduler::getInstance();
-                        auto allProcesses = scheduler->getAllProcesses();
-                        size_t maxMem = ConfigManager::getInstance()->getMaxOverallMem();
-                        size_t memPerProc = ConfigManager::getInstance()->getMemPerProc();
-                        size_t memPerFrame = ConfigManager::getInstance()->getMemPerFrame();
+                        auto memMgr = MemoryManager::getInstance();
 
-                        size_t totalPages = memPerFrame > 0 ? maxMem / memPerFrame : 0;
+                        size_t totalMem = memMgr->getTotalMemory();
+                        size_t usedMem = memMgr->getUsedMemory();
+                        size_t freeMem = memMgr->getFreeMemory();
 
-                        size_t activeCount = 0;
-                        size_t inactiveCount = 0;
-                        size_t memUsed = 0;
+                        size_t totalCores = ConfigManager::getInstance()->getNumCPU();
+                        size_t coresUsed = scheduler->getCoresUsed();
+                        size_t idleTicks = totalCores > coresUsed ? totalCores - coresUsed : 0;
+                        size_t activeTicks = coresUsed;
+                        size_t totalTicks = totalCores;
 
-                        for (const auto& p : allProcesses) {
-                            if (p->getState() != ProcessState::FINISHED) {
-                                activeCount++;
-                                memUsed += memPerProc;
-                            }
-                            else {
-                                inactiveCount++;
-                            }
-                        }
-
-                        size_t usedPages = memPerFrame > 0 ? memUsed / memPerFrame : 0;
-                        size_t availablePages = totalPages > usedPages ? totalPages - usedPages : 0;
-                        size_t freeMem = maxMem > memUsed ? maxMem - memUsed : 0;
-                        size_t idleTicks = ConfigManager::getInstance()->getNumCPU() - scheduler->getCoresUsed();
+                        uint64_t pagedIn = memMgr->getPagedInCount();
+                        uint64_t pagedOut = memMgr->getPagedOutCount();
 
                         std::stringstream ss;
-                        ss << "VMSTAT Report\n";
-                        ss << "----------------------------------------------\n";
-                        ss << "Total Memory: " << maxMem << " KB\n";
-                        ss << "Used Memory: " << memUsed << " KB\n";
-                        ss << "Free Memory: " << freeMem << " KB\n";
-                        ss << "Idle CPU Ticks: " << idleTicks << "\n";
-                        ss << "Active Paging: 0\n";
-                        ss << "Active Processes: " << activeCount << "\n";
-                        ss << "Inactive Processes: " << inactiveCount << "\n";
-                        ss << "Total Pages: " << totalPages << "\n";
-                        ss << "Used Pages: " << usedPages << "\n";
-                        ss << "Free Pages: " << availablePages << "\n";
-                        ss << "----------------------------------------------\n";
+                        ss << std::right << std::setw(12) << totalMem << " B total memory\n";
+                        ss << std::right << std::setw(12) << usedMem << " B used memory\n";
+                        ss << std::right << std::setw(12) << freeMem << " B free memory\n";
+                        ss << std::right << std::setw(12) << idleTicks << " idle cpu ticks\n";
+                        ss << std::right << std::setw(12) << activeTicks << " active cpu ticks\n";
+                        ss << std::right << std::setw(12) << totalTicks << " total cpu ticks\n";
+                        ss << std::right << std::setw(12) << pagedIn << " pages paged in\n";
+                        ss << std::right << std::setw(12) << pagedOut << " pages paged out\n";
 
                         responseStr = ss.str();
-                        }
+                    }
                 }
 
-                std::cout << "\n" << responseStr << "\n";
+                if (!responseStr.empty()) {
+                    std::cout << "\n" << responseStr << "\n";
+                }
                 currentInput = "";
             }
             else {
@@ -400,9 +403,6 @@ void MainMenuConsole::drawConsole() const {
 
     std::string prompt = "[" + getCurrentDateTime() + "] > " + currentInput + cursorChar;
 
-    // The \r (Carriage Return) moves to the start of the CURRENT line.
-    // Padding to consoleWidth - 1 erases old characters without causing a newline wrap.
-    // This allows the terminal to scroll downward naturally when \n is eventually printed.
     std::cout << "\r" << std::left << std::setw(consoleWidth - 1) << prompt;
 }
 
