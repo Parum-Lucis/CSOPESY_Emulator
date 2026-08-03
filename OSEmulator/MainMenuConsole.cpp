@@ -4,6 +4,7 @@
 #include "ConsoleManager.h"
 #include "ProcessConsole.h"
 #include "MemoryManager.h"
+#include "CommandParser.h"
 #include <iostream>
 #include <chrono>
 #include <ctime>
@@ -298,6 +299,36 @@ void MainMenuConsole::processInput() {
                             }
                         }
                     }
+
+                    else if (currentInput.length() >= 9 && currentInput.substr(0, 9) == "screen -c") {
+                        ParsedScreenCommand parsedCmd;
+                        
+                        if (CommandParser::parseScreenCommand(currentInput, parsedCmd)) {
+                            // Attempt to create the process using your existing scheduler logic
+                            bool success = ProcessScheduler::getInstance()->createManualProcess(parsedCmd.processName);
+                            
+                            if (!success) {
+                                responseStr = "Error: Process '" + parsedCmd.processName + "' already exists.";
+                            } else {
+                                std::stringstream ss;
+                                ss << "Command Recognized: screen -c\n";
+                                ss << "=> Process '" << parsedCmd.processName << "' created.\n";
+                                ss << "=> Memory Size: " << parsedCmd.memorySize << "\n";
+                                ss << "=> Instructions Loaded: " << parsedCmd.instructions.size();
+                                
+                                // NOTE: The process is created, but you still need to pass 
+                                // parsedCmd.instructions and parsedCmd.memorySize into your 
+                                // targetProcess object here before switching the console screen.
+                                
+                                responseStr = ss.str();
+                            }
+                        } else {
+                            // Fails regex or violates 1-50 instruction limit
+                            responseStr = "invalid command";
+                        }
+                    }
+
+
                     else if (currentInput == "process-smi") {
                         auto scheduler = ProcessScheduler::getInstance();
                         auto memMgr = MemoryManager::getInstance();
